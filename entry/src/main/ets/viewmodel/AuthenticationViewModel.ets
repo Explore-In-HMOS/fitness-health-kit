@@ -47,8 +47,6 @@ export class AuthenticationViewModel {
   }
 
   async postOAuthToken(code: string): Promise<string | null> {
-    const httpRequest = http.createHttp();
-
     const body =
       'grant_type=authorization_code' +
         `&code=${encodeURIComponent(code)}` +
@@ -57,44 +55,53 @@ export class AuthenticationViewModel {
         `&redirect_uri=${encodeURIComponent(APIConstants.REDIRECT_URL)}`;
 
     return new Promise((resolve, reject) => {
-      httpRequest.request(
-        getAuthUrl(),
-        {
-          method: http.RequestMethod.POST,
-          header: {
-            'Content-Type': 'application/x-www-form-urlencoded'
-          },
-          extraData: body,
-          expectDataType: http.HttpDataType.STRING
-        },
-        async (err: BusinessError, data) => {
-          let task = new taskpool.Task(processRespTask, [err, data]);
-          await taskpool.execute(task);
+      const url = getAuthUrl();
+      const httpRequest: http.HttpRequest = http.createHttp();
+      const onResponse = async (err: BusinessError, data: http.HttpResponse): Promise<void> => {
+        httpRequest.destroy();
+        let task = new taskpool.Task(processRespTask, [err, data]);
+        await taskpool.execute(task);
 
-          let parsed: TokenResponse | null = null;
+        let parsed: TokenResponse | null = null;
 
-          if (typeof data.result === 'string') {
-            try {
-              parsed = JSON.parse(data.result) as TokenResponse;
-            } catch (e) {
-              console.error('JSON parse failed:', e);
-              resolve(null);
-              return;
-            }
-          } else if (typeof data.result === 'object') {
-            parsed = data.result as TokenResponse;
-          }
-
-          if (parsed && parsed.accessToken && parsed.refreshToken) {
-            this.saveTokens(parsed.accessToken, parsed.refreshToken);
-            resolve(parsed.accessToken);
-          } else {
-            console.error('Token parse error or missing fields:', parsed);
+        if (typeof data.result === 'string') {
+          try {
+            parsed = JSON.parse(data.result) as TokenResponse;
+          } catch (e) {
+            console.error('JSON parse failed:', e);
             resolve(null);
+            return;
           }
-
+        } else if (typeof data.result === 'object') {
+          parsed = data.result as TokenResponse;
         }
-      );
+
+        if (parsed && parsed.accessToken && parsed.refreshToken) {
+          this.saveTokens(parsed.accessToken, parsed.refreshToken);
+          resolve(parsed.accessToken);
+        } else {
+          console.error('Token parse error or missing fields:', parsed);
+          resolve(null);
+        }
+      };
+
+      try {
+        httpRequest.request(
+          url,
+          {
+            method: http.RequestMethod.POST,
+            header: {
+              'Content-Type': 'application/x-www-form-urlencoded'
+            },
+            extraData: body,
+            expectDataType: http.HttpDataType.STRING
+          },
+          onResponse
+        );
+      } catch (error) {
+        httpRequest.destroy();
+        reject(error);
+      }
     });
   }
 }

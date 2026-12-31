@@ -20,7 +20,6 @@ export class StepsViewModel {
   // fetch step data
   async fetchStepData(accessToken: string): Promise<StepDataResult> {
     return new Promise((resolve, reject) => {
-      const httpRequest = http.createHttp();
       const url = getSampleSet();
 
       const polymerizeWith: PolymerizeWithItem[] = [
@@ -38,56 +37,65 @@ export class StepsViewModel {
         'Content-Type': 'application/json'
       };
 
-      httpRequest.request(
-        url,
-        {
-          method: http.RequestMethod.POST,
-          header: headers,
-          extraData: body,
-          expectDataType: http.HttpDataType.STRING
-        },
-        async (err: BusinessError, data: http.HttpResponse) => {
-          let task = new taskpool.Task(processRespTask, [err, data]);
-          await taskpool.execute(task);
+      const httpRequest: http.HttpRequest = http.createHttp();
+      const onResponse = async (err: BusinessError, data: http.HttpResponse): Promise<void> => {
+        httpRequest.destroy();
+        let task = new taskpool.Task(processRespTask, [err, data]);
+        await taskpool.execute(task);
 
-          const result = typeof data.result === 'string' ?
-            JSON.parse(data.result) as StepResponse :
-            data.result as StepResponse;
+        const result = typeof data.result === 'string' ?
+          JSON.parse(data.result) as StepResponse :
+          data.result as StepResponse;
 
-          const steps: number[] = [];
-          const times: string[] = [];
+        const steps: number[] = [];
+        const times: string[] = [];
 
-          result.group.forEach((groupItem: StepGroup) => {
-            groupItem.sampleSet.forEach((set: SampleSet) => {
-              set.samplePoints.forEach((point: SamplePoint) => {
-                point.value.forEach((v: StepValue) => {
-                  if (v.fieldName === 'steps_delta') {
-                    const formatter = new Intl.DateTimeFormat(undefined, {
-                      dateStyle: 'short',
-                      timeStyle: 'medium'
-                    });
+        result.group.forEach((groupItem: StepGroup) => {
+          groupItem.sampleSet.forEach((set: SampleSet) => {
+            set.samplePoints.forEach((point: SamplePoint) => {
+              point.value.forEach((v: StepValue) => {
+                if (v.fieldName === 'steps_delta') {
+                  const formatter = new Intl.DateTimeFormat(undefined, {
+                    dateStyle: 'short',
+                    timeStyle: 'medium'
+                  });
 
-                    const startMillis = this.nanoToMillis(point.startTime);
-                    const endMillis = this.nanoToMillis(point.endTime);
+                  const startMillis = this.nanoToMillis(point.startTime);
+                  const endMillis = this.nanoToMillis(point.endTime);
 
-                    const startDate = formatter.format(startMillis);
-                    const endDate = formatter.format(endMillis);
+                  const startDate = formatter.format(startMillis);
+                  const endDate = formatter.format(endMillis);
 
-                    steps.push(v.integerValue);
-                    times.push(startDate.toLocaleString());
-                    times.push(endDate.toLocaleString());
-                    let task = new taskpool.Task(processRespTask, [err, data]);
-                    taskpool.execute(task);
-                    console.info(`Steps: ${v.integerValue} startTime: ${startDate.toLocaleString()} endTime: ${endDate.toLocaleString()} `);
-                  }
-                });
+                  steps.push(v.integerValue);
+                  times.push(startDate.toLocaleString());
+                  times.push(endDate.toLocaleString());
+                  let task = new taskpool.Task(processRespTask, [err, data]);
+                  taskpool.execute(task);
+                  console.info(`Steps: ${v.integerValue} startTime: ${startDate.toLocaleString()} endTime: ${endDate.toLocaleString()} `);
+                }
               });
             });
           });
+        });
 
-          resolve({ steps, times });
-        }
-      );
+        resolve({ steps, times });
+      };
+
+      try {
+        httpRequest.request(
+          url,
+          {
+            method: http.RequestMethod.POST,
+            header: headers,
+            extraData: body,
+            expectDataType: http.HttpDataType.STRING
+          },
+          onResponse
+        );
+      } catch (error) {
+        httpRequest.destroy();
+        reject(error);
+      }
     });
   }
 
